@@ -6,26 +6,28 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      BASH_UNIT_VER: v2.1.0
+      BASH_UNIT_VER: v2.3.2
       SHFMT_VER: v3.6.0
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
       - name: Cache Dependencies
         id: cache-deps
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: deps
-          key: deps-1-${{ env.BASH_UNIT_VER }}-${{env.SHFMT_VER}}
+          key: deps-2-${{ env.BASH_UNIT_VER }}-${{env.SHFMT_VER}}
 
       - name: Install dependencies
         run: |
           mkdir deps && cd deps
-          curl -k -sSL "https://raw.githubusercontent.com/pgrange/bash_unit/${BASH_UNIT_VER}/install.sh" | bash
-          curl -k -sSL "https://github.com/mvdan/sh/releases/download/${SHFMT_VER}/shfmt_${SHFMT_VER}_linux_amd64" -o shfmt
-          chmod +x shfmt
+          # Fetch the pinned script directly: install.sh downloads the latest
+          # release via the GitHub API, which silently fails (no URL)
+          curl -fsSL "https://raw.githubusercontent.com/pgrange/bash_unit/${BASH_UNIT_VER}/bash_unit" -o bash_unit
+          curl -fsSL "https://github.com/mvdan/sh/releases/download/${SHFMT_VER}/shfmt_${SHFMT_VER}_linux_amd64" -o shfmt
+          chmod +x bash_unit shfmt
         if: steps.cache-deps.outputs.cache-hit != 'true'
 
       - name: Check script formatting
