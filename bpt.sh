@@ -295,7 +295,7 @@ bpt.__scan() {
                     quote=''
                     bpt.__commit_string
                 else
-                    content="$line_copy"
+                    content+="$line_copy"
                     string+="$line_copy"
                 fi
             else
