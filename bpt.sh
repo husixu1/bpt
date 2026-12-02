@@ -4,7 +4,7 @@
 
 # Import once
 [[ -z $__BPT_VERSION ]] || return
-readonly __BPT_VERSION="v0.3"
+readonly __BPT_VERSION="v0.4"
 
 # Builtins are names listed by the builtin `help` command, whose function
 # overrides are removed by bpt.__clean_env. They are collected once here,
