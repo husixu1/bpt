@@ -67,6 +67,8 @@ test_quotes_escaped() {
     assert_equals "abc'def" "$(gen "{{var or 'abc\\'def'}}")"
     assert_equals "abc''def" "$(gen "{{var or 'abc\\'\\'def'}}")"
     assert_equals "abc'1\"def" "$(gen "{{var or 'abc\\'1\"def'}}")"
+    # Escaped quote in a string continuing on the next line (used to hang)
+    assert_equals $'abc"def\nghi' "$(gen $'{{var or "abc\\"def\nghi"}}')"
 }
 
 test_delimiters() {

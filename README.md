@@ -12,7 +12,7 @@ BPT - **B**ash **P**ure **T**emplate (Engine)
     - Functionalities are also provided to collect all the variables and includes used in a template.
 - **Minimal dependency:** `bpt` requires only a minimal set of external programs in addition to bash. All the external programs required are in coreutils, which is most likely bundled with your Linux installation.
     - `bash >= 5`
-    - coreutils: `md5sum`, `sort`, `uniq`, `cat`, `mktemp`, ...
+    - coreutils: `md5sum`, `sort`, `uniq`, `seq`, `rm`
 - **Single bash script:** The `bpt.sh` script contains everything you need.
     - It can be called directly or used as a library by sourcing it in another bash script.
     - It works out of the box.
@@ -25,9 +25,8 @@ BPT - **B**ash **P**ure **T**emplate (Engine)
 **Deficiencies:**
 
 - **Slow:** Although optimizations have been made, a LALR(1) parser implemented in bash is still quite slow. It is not recommended to use `bpt` for large and complex templates.
-    - The startup overhead is around 16ms.
-    - Rendering a template consisting of 100 variables takes around 75ms.
-    - Rendering a template consisting of 1000 variables takes around 900ms, with most of the time spent on reduction.
+    - The startup overhead is around 18ms.
+    - Rendering a template consisting of 1000 variables takes around 1s, with the time spent on tokenizing and parsing.
     - Refer to [#Benchmarks](#benchmarks) for more details.
 
 # Installation & Usages
@@ -272,31 +271,31 @@ Comparisons were made among some pure-bash template engines that work out of the
 
 The plain bash processing/variable replacement was set as the baseline. Each test was run 12 times, with the first 2 times as warmups. More details can be found in the [benchmark.sh](benchmark/benchmark.sh) file. If you want to run the benchmarks yourself, [hyperfine][hyperfine] needs to be installed.
 
-The following results were obtained with Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz:
+The following results were obtained with an AMD CPU (EPYC 9654):
 
 **Startup Overhead**
 
-| Command | Mean [ms] | Min [ms] | Max [ms] | Relative |
-|:---|---:|---:|---:|---:|
-| `bash -c 'echo "aaa"'` | 2.6 ± 0.5 | 1.6 | 3.1 | 1.00 |
-| `./shtpl 0vars.tpl` | 4.0 ± 0.0 | 3.9 | 4.0 | 1.53 ± 0.30 |
-| `./renderest 0vars.tpl` | 5.2 ± 0.1 | 5.1 | 5.4 | 2.02 ± 0.40 |
-| `. <(./bash-tpl 0vars.tpl)` | 116.6 ± 48.3 | 50.9 | 177.2 | 45.02 ± 20.66 |
-| `./mo 0vars.tpl` | 24.0 ± 15.0 | 10.2 | 50.9 | 9.27 ± 6.07 |
-| `./bpt.sh ge 0vars.tpl` | 47.2 ± 17.5 | 14.0 | 57.0 | 18.23 ± 7.63 |
+| Command | Mean Wall Time [ms] | Change | Factor |
+|:---|---:|---:|:---|
+| `bash -c 'echo "aaa"'` | 1.9 ± 0.7 |  |  |
+| `./shtpl -i 0vars.tpl` | 15.5 ± 1.4 | +736.5% | (8.4x slower) |
+| `./renderest 0vars.tpl` | 6.5 ± 0.7 | +250.8% | (3.5x slower) |
+| `bash -c '. <(./bash-tpl 0vars.tpl)'` | 37.4 ± 1.6 | +1916.9% | (20.2x slower) |
+| `./mo 0vars.tpl` | 16.0 ± 0.6 | +764.9% | (8.6x slower) |
+| `./bpt.sh ge 0vars.tpl` | 18.3 ± 0.6 | +890.4% | (9.9x slower) |
 
 **Render 1000 Identical Variables**
 
-| Command | Mean [ms] | Min [ms] | Max [ms] | Relative |
-|:---|---:|---:|---:|---:|
-| `var=a bash 1000vars.sh` | 1.7 ± 1.6 | 0.9 | 4.7 | 1.00 |
-| `var=a ./shtpl < 1000vars.shtpl` | 6.3 ± 0.0 | 6.2 | 6.3 | 3.69 ± 3.41 |
-| `var=a ./renderest 1000vars.tpl` | 9.9 ± 0.1 | 9.8 | 10.0 | 5.85 ± 5.40 |
-| `var=a . <(./bash-tpl 1000vars.bash-tpl)` | 883.4 ± 16.9 | 861.5 | 906.6 | 520.47 ± 480.42 |
-| `var=a ./mo 1000vars.tpl` | 3200.0 ± 92.6 | 3106.5 | 3405.4 | 1885.37 ± 1740.78 |
-| `var=a ./bpt.sh ge 1000vars.tpl` | 895.1 ± 14.8 | 886.6 | 935.6 | 527.36 ± 486.76 |
+| Command | Mean Wall Time [ms] | Change | Factor |
+|:---|---:|---:|:---|
+| `bash 1000vars.sh` | 1.9 ± 0.5 |  |  |
+| `./shtpl -i 1000vars.shtpl` | 15.2 ± 0.9 | +716.2% | (8.2x slower) |
+| `./renderest 1000vars.tpl` | 14.3 ± 1.1 | +669.2% | (7.7x slower) |
+| `bash -c '. <(./bash-tpl 1000vars.bash-tpl)'` | 919.4 ± 7.2 | +49314.6% | (494.1x slower) |
+| `./mo 1000vars.tpl` | 6600.7 ± 78.3 | +354657.4% | (3547.6x slower) |
+| `./bpt.sh ge 1000vars.tpl` | 998.6 ± 7.9 | +53567.6% | (536.7x slower) |
 
-Engines that do complete parsing ([mo][mo], [bash-tpl][bash-tpl] and [bpt][bpt]) are slower by orders of magitude than engines that only do pattern matching and replacement (plain bash, [shtpl][shtpl] and [renderest][renderest]). A simple profiling of bpt shows that most of its time are spent on the parsing part (time spent on lexing and evaluating the output is relatively negligible).
+Engines that do complete parsing ([mo][mo], [bash-tpl][bash-tpl] and [bpt][bpt]) are slower by orders of magnitude than engines that only do pattern matching and replacement (plain bash, [shtpl][shtpl] and [renderest][renderest]). A simple profiling of bpt shows that most of its time is spent on tokenizing and parsing, which run concurrently (time spent on evaluating the output is relatively negligible). Both are bound by the execution speed of bash.
 
 # Contributing
 

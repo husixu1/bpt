@@ -4,7 +4,21 @@
 
 # Import once
 [[ -z $__BPT_VERSION ]] || return
-readonly __BPT_VERSION="v0.3"
+readonly __BPT_VERSION="v0.4"
+
+# Builtins are names listed by the builtin `help` command, whose function
+# overrides are removed by bpt.__clean_env. They are collected once here,
+# so that cleaning the environment on each call does not need a subshell.
+declare -ga __BPT_BUILTINS=()
+mapfile -t __BPT_BUILTINS < <(
+    # See https://unix.stackexchange.com/questions/188327
+    POSIXLY_CORRECT=1
+    \unset -f help read unset printf
+    \unset POSIXLY_CORRECT
+    while \read -r cmd; do
+        [[ ! "$cmd" =~ ^([a-z:.\[]+): ]] || \printf '%s\n' "${BASH_REMATCH[1]}"
+    done < <(\help -s "*")
+)
 
 # The shift-reduce LR(1) parser.
 # $1: Parse table name.
@@ -20,8 +34,9 @@ readonly __BPT_VERSION="v0.3"
 #     $2: Column
 #     $3: Default error message
 # $4: (optional) If set, enable debug.
+# Must be run in a subshell (it defines helper functions and may `exit`).
 # shellcheck disable=SC2030 # Modification to `contents` and `rule` are local.
-bpt.__lr_parse() (
+bpt.__lr_parse() {
     local -rn table="$1"
     local -r reduce_fn="${2:-echo}"
     local -r error_fn="${3:-bpt.__error}"
@@ -149,7 +164,7 @@ bpt.__lr_parse() (
             ;;
         esac
     done
-)
+}
 
 # The tokenizer for bpt
 # $1: Left deilmiter
@@ -175,7 +190,11 @@ bpt.__lr_parse() (
 #   id: [[:alpha:]_][[:alnum:]_]*
 #
 # shellcheck disable=SC2030
-bpt.scan() (
+bpt.scan() (bpt.__scan "$@")
+
+# Same as bpt.scan, but must be run in a subshell (it defines helper functions)
+# shellcheck disable=SC2030
+bpt.__scan() {
     local -r ld="$1" rd="$2" error_fn="${3:-bpt.__scan_error}"
     bpt.__test_delims "$ld" "$rd" || return 1
 
@@ -204,8 +223,9 @@ bpt.scan() (
     )
     if [[ "$e_ld" =~ [[:alnum:]_]$ ]]; then SKW+=("$e_ld"); else KW+=("$e_ld"); fi
     if [[ "$e_rd" =~ [[:alnum:]_]$ ]]; then SKW+=("$e_rd"); else KW+=("$e_rd"); fi
-    local -r KW_RE="$(IFS='|' && echo -n "${KW[*]}")"
-    local -r SKW_RE="$(IFS='|' && echo -n "${SKW[*]}")"
+    local kw_re='' skw_re=''
+    printf -v kw_re '%s|' "${KW[@]}" && printf -v skw_re '%s|' "${SKW[@]}"
+    local -r KW_RE="${kw_re%|}" SKW_RE="${skw_re%|}"
     local -r ID_RE='[[:alpha:]_][[:alnum:]_]*'
 
     # Scanner states
@@ -275,7 +295,7 @@ bpt.scan() (
                     quote=''
                     bpt.__commit_string
                 else
-                    content="$line_copy"
+                    content+="$line_copy"
                     string+="$line_copy"
                 fi
             else
@@ -372,7 +392,7 @@ bpt.scan() (
     bpt.__commit_string
     echo "$ 1 $num_lines 0" # The EOF token
     echo ''                 # The EOF content (empty)
-)
+}
 
 bpt.__test_delims() {
     [[ $1 != *' '* && $2 != *' '* ]] || {
@@ -527,7 +547,14 @@ bpt.__reduce_generate() {
         4) contents[$s]="${contents[$s]} || ${contents[$((s + 2))]}" ;;
         5) contents[$s]="${contents[$s]} || ${contents[$((s + 2))]} ${contents[$((s + 3))]}" ;;
         esac ;;
-    BOOLS) [[ ${#rule[@]} -eq 2 ]] || contents[$s]="${contents[$s]} ${contents[$((s + 1))]}" ;;
+    BOOLS) [[ ${#rule[@]} -eq 2 ]] || {
+        # Cancel out double negations: `[[ ! ! x ]]` is `[[ x ]]`, bash < 5.1
+        # mis-parses consecutive `!` in `[[ ]]`. (UOP's content is `!`.)
+        case "${contents[$((s + 1))]}" in
+        "${contents[$s]} "*) contents[$s]="${contents[$((s + 1))]#"${contents[$s]} "}" ;;
+        *) contents[$s]="${contents[$s]} ${contents[$((s + 1))]}" ;;
+        esac
+    } ;;
     ELSE) case "${#rule[@]}" in
         1) contents[$s]='' ;;
         *) contents[$s]="else ${contents[$((s + 2))]}" ;;
@@ -634,10 +661,17 @@ bpt.__reduce_generate() {
 #
 # Note2: the `ID -> id` and `STR -> str` rules are not redundant.
 #   They are for better controls when hooking the reduce function.
-bpt.process() (
+bpt.process() (bpt.__process "$@")
+
+# Same as bpt.process, but must be run in a subshell (it defines helper
+# functions)
+bpt.__process() {
     local -r ld="$1" rd="$2" file="$4" debug="$5"
     local -r reduce_fn="${3:-bpt.__reduce_generate}"
-    local -a file_stack=("${file_stack[@]}")
+    # Copy the caller's include stack. On bash < 5.1, `local -a x=("${x[@]}")`
+    # expands the new (empty) local, which breaks cyclic include detection.
+    local -a parent_stack=("${file_stack[@]}")
+    local -a file_stack=("${parent_stack[@]}")
 
     [[ -f $file ]] || {
         echo "Error: file '$file' does not exist" >&2
@@ -658,7 +692,8 @@ bpt.process() (
                 return 1
             } >&2
         done
-        bpt.process "$ld" "$rd" "$reduce_fn" "$1" "$debug"
+        # Always called in a command substitution (thus a subshell)
+        bpt.__process "$ld" "$rd" "$reduce_fn" "$1" "$debug"
     }
 
     # Pretty-print parse errors
@@ -675,8 +710,8 @@ bpt.process() (
 
     # Prase with the provided reduce function
     bpt.__lr_parse __BPT_PARSE_TABLE "$reduce_fn" bpt.__error_handler "$debug" \
-        < <(bpt.scan "$ld" "$rd" bpt.__error_handler <"$file")
-)
+        < <(bpt.__scan "$ld" "$rd" bpt.__error_handler <"$file")
+}
 
 # $1: Left deilmiter
 # $2: Right delimiter
@@ -689,10 +724,10 @@ bpt.fingerprint() {
     # Collect vars and includes
     local -a vars=() incs=()
     local var_list inc_list
-    var_list="$(bpt.process "$ld" "$rd" bpt.__reduce_collect_vars "$file" "$debug")" || exit 1
+    var_list="$(bpt.__process "$ld" "$rd" bpt.__reduce_collect_vars "$file" "$debug")" || exit 1
     var_list="$(bpt.__dedup "$var_list")"
     [[ -z $var_list ]] || mapfile -t vars <<<"$var_list"
-    inc_list="$(bpt.process "$ld" "$rd" bpt.__reduce_collect_includes "$file" "$debug")" || exit 1
+    inc_list="$(bpt.__process "$ld" "$rd" bpt.__reduce_collect_includes "$file" "$debug")" || exit 1
     inc_list="$(bpt.__dedup "$inc_list")"
     [[ -z $inc_list ]] || mapfile -t incs <<<"$inc_list"
     local fingerprint=''
@@ -840,10 +875,36 @@ bpt.__clean_env() {
     POSIXLY_CORRECT=1
     \unset -f help read unset
     \unset POSIXLY_CORRECT
-    while \read -r cmd; do
-        [[ "$cmd" =~ ^([a-z:.\[]+): ]] && \unset -f "${BASH_REMATCH[1]}"
-    done < <(\help -s "*")
+    [[ ${#__BPT_BUILTINS[@]} -eq 0 ]] || \unset -f "${__BPT_BUILTINS[@]}"
     declare -rg __BPT_ENV_CLEANED=1
+}
+
+# Create a new private (0600) temporary file without running mktemp.
+# Must be run in a subshell (it changes umask and noclobber).
+# $1: Result variable name (path of the file)
+bpt.__mktemp() {
+    local -n __bpt_tmp_ref="$1"
+    local -r chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+    local name='' i=0 tries=0
+    umask 077 && set -o noclobber
+    for ((tries = 0; tries < 100; ++tries)); do
+        name="${TMPDIR:-/tmp}/tmp."
+        for ((i = 0; i < 10; ++i)); do name+="${chars:RANDOM%${#chars}:1}"; done
+        # noclobber: fails if the file exists (O_EXCL), so no races or symlinks
+        { : >"$name"; } 2>/dev/null || continue
+        set +o noclobber
+        __bpt_tmp_ref="$name"
+        return 0
+    done
+    set +o noclobber
+    return 1
+}
+
+# Copy stdin to stdout as is (including NUL bytes) without running cat.
+bpt.__copy_stdin() {
+    local chunk=''
+    while IFS= read -r -d '' chunk; do printf '%s\0' "$chunk"; done
+    printf '%s' "$chunk"
 }
 
 bpt.main() { (
@@ -913,10 +974,11 @@ bpt.main() { (
 
     # If file not provided, read into a temporary file and use that file.
     [[ -n $infile ]] || {
-        infile="$(mktemp)" || { echo "Error: mktemp failed." >&2 && exit 1; }
+        bpt.__mktemp infile || { echo "Error: mktemp failed." >&2 && exit 1; }
+        # (A RETURN trap would not fire here, since this runs in a subshell)
         # shellcheck disable=SC2064
-        trap "rm -f -- \"${infile:?}\"; trap - RETURN" RETURN
-        cat >"${infile:?}"
+        trap "rm -f -- ${infile@Q}" EXIT
+        bpt.__copy_stdin >"${infile:?}"
     }
 
     # Global constants for pretty-printing
@@ -944,11 +1006,20 @@ EOF
     }
 
     # Execute command
+    # (Already in a subshell, thus the internal versions are used)
     case "$cmd" in
-    scan) bpt.scan "$ld" "$rd" <"$infile" ;;
+    scan) bpt.__scan "$ld" "$rd" <"$infile" ;;
     fingerprint) bpt.fingerprint "$ld" "$rd" "$infile" "$debug" ;;
-    *) result="$(bpt.process "$ld" "$rd" "$reduce_fn" "$infile" "$debug")" &&
-        (__BPT_BASHPID=$BASHPID && $post_process "$HEADER$result" || return $?) ;;
+    *)
+        result="$(bpt.__process "$ld" "$rd" "$reduce_fn" "$infile" "$debug")" || exit
+        # Only evaluation needs a subshell (generated code is isolated, and
+        # the `seq` builtin aborts by killing it)
+        [[ $post_process != eval ]] || {
+            (__BPT_BASHPID=$BASHPID && eval "$HEADER$result" || return $?)
+            return
+        }
+        $post_process "$HEADER$result"
+        ;;
     esac
 ) }
 
