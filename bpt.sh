@@ -547,7 +547,14 @@ bpt.__reduce_generate() {
         4) contents[$s]="${contents[$s]} || ${contents[$((s + 2))]}" ;;
         5) contents[$s]="${contents[$s]} || ${contents[$((s + 2))]} ${contents[$((s + 3))]}" ;;
         esac ;;
-    BOOLS) [[ ${#rule[@]} -eq 2 ]] || contents[$s]="${contents[$s]} ${contents[$((s + 1))]}" ;;
+    BOOLS) [[ ${#rule[@]} -eq 2 ]] || {
+        # Cancel out double negations: `[[ ! ! x ]]` is `[[ x ]]`, bash < 5.1
+        # mis-parses consecutive `!` in `[[ ]]`. (UOP's content is `!`.)
+        case "${contents[$((s + 1))]}" in
+        "${contents[$s]} "*) contents[$s]="${contents[$((s + 1))]#"${contents[$s]} "}" ;;
+        *) contents[$s]="${contents[$s]} ${contents[$((s + 1))]}" ;;
+        esac
+    } ;;
     ELSE) case "${#rule[@]}" in
         1) contents[$s]='' ;;
         *) contents[$s]="else ${contents[$((s + 2))]}" ;;
