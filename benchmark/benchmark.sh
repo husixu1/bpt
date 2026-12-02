@@ -51,20 +51,21 @@ pushd "${THISDIR}" >/dev/null || exit 1
         --runs 10 --warmup 2 \
         --export-markdown result-0vars.md \
         "bash -c 'echo \"aaa\"'" \
-        "./shtpl 0vars.tpl" \
+        "./shtpl -i 0vars.tpl" \
         "./renderest 0vars.tpl" \
-        ". <(./bash-tpl 0vars.tpl)" \
+        "bash -c '. <(./bash-tpl 0vars.tpl)'" \
         "./mo 0vars.tpl" \
         "./bpt.sh ge 0vars.tpl"
 
+    export var=a
     hyperfine \
         --runs 10 --warmup 2 \
         --export-markdown result-1000vars.md \
-        "var=a bash 1000vars.sh" \
-        "var=a ./shtpl < 1000vars.shtpl" \
-        "var=a ./renderest 1000vars.tpl" \
-        "var=a . <(./bash-tpl 1000vars.bash-tpl)" \
-        "var=a ./mo 1000vars.tpl" \
-        "var=a ./bpt.sh ge 1000vars.tpl"
+        "bash 1000vars.sh" \
+        "./shtpl -i 1000vars.shtpl" \
+        "./renderest 1000vars.tpl" \
+        "bash -c '. <(./bash-tpl 1000vars.bash-tpl)'" \
+        "./mo 1000vars.tpl" \
+        "./bpt.sh ge 1000vars.tpl"
 }
 popd >/dev/null || exit 1
